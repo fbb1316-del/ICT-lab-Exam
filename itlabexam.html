@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>ChemVision Pro - Educational 3D Lab</title>
+    <style>
+        :root { --neon-blue: #00f2ff; --neon-pink: #ff0055; --panel-bg: rgba(10, 15, 30, 0.9); }
+        
+        body { 
+            margin: 0; 
+            background: radial-gradient(circle at 50% 50%, #1e293b 0%, #020617 100%); 
+            color: white; 
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; 
+            overflow: hidden; 
+        }
+
+        /* Sidebar - Scientific Data Hub */
+        #ui-layer { 
+            position: absolute; top: 15px; left: 15px; width: 360px; height: 95vh;
+            background: var(--panel-bg); 
+            backdrop-filter: blur(25px); 
+            padding: 20px; border-radius: 15px; 
+            border: 1px solid rgba(0, 242, 255, 0.3); 
+            z-index: 10; overflow-y: auto;
+            box-shadow: 0 0 40px rgba(0,0,0,0.8);
+        }
+
+        /* Top HUD */
+        #inspector-hud { 
+            position: absolute; top: 20px; left: 50%; transform: translateX(-50%); 
+            background: var(--neon-blue); color: #000; 
+            padding: 8px 30px; border-radius: 50px; 
+            font-weight: 800; display: none; z-index: 100; 
+            box-shadow: 0 0 20px var(--neon-blue);
+            text-transform: uppercase; letter-spacing: 2px;
+        }
+
+        h2 { margin: 0 0 15px 0; color: var(--neon-blue); font-size: 18px; text-transform: uppercase; letter-spacing: 2px; border-bottom: 2px solid var(--neon-blue); padding-bottom: 5px; }
+        
+        select { 
+            width: 100%; padding: 12px; background: #000; color: var(--neon-blue); 
+            border: 1px solid var(--neon-blue); border-radius: 8px; margin-bottom: 15px; cursor: pointer;
+        }
+
+        .btn-react { 
+            width: 100%; padding: 14px; background: var(--neon-pink); 
+            color: white; border: none; border-radius: 8px; 
+            font-weight: bold; cursor: pointer; transition: 0.3s; text-transform: uppercase;
+        }
+        .btn-react:hover { filter: brightness(1.2); transform: scale(1.02); }
+
+        /* Scientific Data Sections */
+        .section-title { font-size: 11px; color: #64748b; text-transform: uppercase; margin-top: 15px; display: block; letter-spacing: 1px; }
+        .data-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 5px; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 8px; }
+        .stat-box { font-size: 13px; }
+        .stat-label { color: var(--neon-blue); font-weight: bold; }
+        
+        #element-details { margin-top: 15px; padding: 15px; background: rgba(0, 242, 255, 0.05); border-radius: 10px; border-left: 4px solid var(--neon-pink); font-size: 13px; line-height: 1.5; }
+        #formula-box { margin-top: 15px; font-family: 'Courier New', monospace; font-size: 14px; color: #00f2ff; background: #000; padding: 10px; border-radius: 5px; text-align: center; border: 1px dashed #333; }
+
+        #zoom-hint { position: absolute; bottom: 15px; width: 100%; text-align: center; color: #475569; font-size: 10px; letter-spacing: 4px; pointer-events: none; }
+        #flash { position: absolute; top:0; left:0; width:100%; height:100%; background: #fff; opacity: 0; pointer-events: none; z-index: 5; }
+    </style>
+</head>
+<body>
+
+<div id="flash"></div>
+<div id="inspector-hud">ELEMENT DETECTED: <span id="insp-name">-</span></div>
+<div id="zoom-hint">SCROLL TO ZOOM • DRAG TO ROTATE • CLICK ATOMS FOR FULL DATA</div>
+
+<div id="ui-layer">
+    <h2>Molecular Analysis</h2>
+    
+    <select id="molSelect" onchange="updateView()">
+        <option value="h2o">Water (H₂O)</option>
+        <option value="co2">Carbon Dioxide (CO₂)</option>
+        <option value="ch4">Methane (CH₄)</option>
+        <option value="nh3">Ammonia (NH₃)</option>
+        <option value="nacl">Salt (NaCl)</option>
+    </select>
+
+    <button class="btn-react" onclick="startReaction()">⚡ Run Synthesis</button>
+
+    <span class="section-title">Molecular Geometry</span>
+    <div class="data-grid">
+        <div class="stat-box"><span class="stat-label">Shape:</span> <span id="mGeo">-</span></div>
+        <div class="stat-box"><span class="stat-label">Angle:</span> <span id="mAngle">-</span></div>
+    </div>
+
+    <span class="section-title">Polarity & Bond Physics</span>
+    <div id="formula-box">ΔEN = |EN₁ - EN₂|</div>
+    <div class="data-grid">
+        <div class="stat-box"><span class="stat-label">Type:</span> <span id="mPolar">-</span></div>
+        <div class="stat-box"><span class="stat-label">Dipole:</span> <span id="mDipole">-</span></div>
+    </div>
+
+    <span class="section-title">Element Data (Click Sphere)</span>
+    <div id="element-details">
+        Select an atom in the 3D scene to view its atomic number, mass, configuration, and electronegativity.
+    </div>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128/examples/js/controls/OrbitControls.js"></script>
+
+<script>
+    let scene, camera, renderer, group, controls, raycaster, mouse;
+    let isReacting = false;
+
+    // Deep Scientific Data
+    const ATOM_DATABASE = {
+        H: { name: "Hydrogen", z: 1, mass: "1.008 u", config: "1s¹", en: 2.20, desc: "The most abundant element. In bonds, it seeks to fill its 1s subshell." },
+        C: { name: "Carbon", z: 6, mass: "12.011 u", config: "[He] 2s² 2p²", en: 2.55, desc: "Forms 4 covalent bonds. Central to all organic chemistry via hybridization." },
+        O: { name: "Oxygen", z: 8, mass: "15.999 u", config: "[He] 2s² 2p⁴", en: 3.44, desc: "Highly electronegative. Often creates polar dipoles due to high Z-effective charge." },
+        N: { name: "Nitrogen", z: 7, mass: "14.007 u", config: "[He] 2s² 2p³", en: 3.04, desc: "Usually trivalent. Lone pairs create significant steric repulsion in geometries." },
+        Na: { name: "Sodium", z: 11, mass: "22.990 u", config: "[Ne] 3s¹", en: 0.93, desc: "Alkali metal. Readily undergoes ionization to achieve a noble gas configuration." },
+        Cl: { name: "Chlorine", z: 17, mass: "35.45 u", config: "[Ne] 3s² 3p⁵", en: 3.16, desc: "Strong halogen. High electron affinity makes it a perfect partner for ionic bonding." }
+    };
+
+    const COLORS = { H: 0xffffff, C: 0x222222, O: 0xef4444, N: 0x3b82f6, Na: 0xa855f7, Cl: 0x22c55e };
+
+    const MOL_DATA = {
+        h2o: { geo: "Bent", angle: "104.5°", polar: "Polar", dipole: "Yes", atoms: [['O',0,0,0],['H',1.2,0.9,0],['H',-1.2,0.9,0]], bonds: [[0,1],[0,2]] },
+        co2: { geo: "Linear", angle: "180°", polar: "Non-Polar", dipole: "No", atoms: [['C',0,0,0],['O',2,0,0],['O',-2,0,0]], bonds: [[0,1],[0,2]] },
+        ch4: { geo: "Tetrahedral", angle: "109.5°", polar: "Non-Polar", dipole: "No", atoms: [['C',0,0,0],['H',1.2,1.2,1.2],['H',-1.2,-1.2,1.2],['H',-1.2,1.2,-1.2],['H',1.2,-1.2,-1.2]], bonds: [[0,1],[0,2],[0,3],[0,4]] },
+        nh3: { geo: "Trigonal Pyramidal", angle: "107°", polar: "Polar", dipole: "Yes", atoms: [['N',0,0.5,0],['H',1.5,-0.5,0],['H',-0.7,-0.5,1.2],['H',-0.7,-0.5,-1.2]], bonds: [[0,1],[0,2],[0,3]] },
+        nacl: { geo: "Linear (Ionic)", angle: "N/A", polar: "Ionic", dipole: "Yes (Max)", atoms: [['Na',-1.2,0,0],['Cl',1.2,0,0]], bonds: [[0,1]] }
+    };
+
+    function init() {
+        scene = new THREE.Scene();
+        camera = new THREE.PerspectiveCamera(75, window.innerWidth/window.innerHeight, 0.1, 1000);
+        renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+        renderer.setSize(window.innerWidth, window.innerHeight);
+        renderer.setPixelRatio(window.devicePixelRatio);
+        document.body.appendChild(renderer.domElement);
+
+        camera.position.set(0, 1.5, 8);
+        controls = new THREE.OrbitControls(camera, renderer.domElement);
+        controls.enableDamping = true;
+
+        // Visual "Holographic Floor"
+        const grid = new THREE.GridHelper(50, 50, 0x00f2ff, 0x0a1128);
+        grid.position.y = -4; grid.material.opacity = 0.2; grid.material.transparent = true;
+        scene.add(grid);
+
+        scene.add(new THREE.AmbientLight(0xffffff, 0.5));
+        const light = new THREE.PointLight(0x00f2ff, 1.5);
+        light.position.set(10, 10, 10);
+        scene.add(light);
+
+        group = new THREE.Group();
+        scene.add(group);
+
+        raycaster = new THREE.Raycaster();
+        mouse = new THREE.Vector2();
+
+        window.addEventListener('mousedown', onAtomClick);
+        updateView();
+        animate();
+    }
+
+    function createAtom(type, pos) {
+        let size = (type === 'H') ? 0.35 : 0.65;
+        let mesh = new THREE.Mesh(new THREE.SphereGeometry(size, 32, 32), new THREE.MeshPhongMaterial({ color: COLORS[type], shininess: 120 }));
+        mesh.position.copy(pos);
+        mesh.userData = { type };
+        group.add(mesh);
+
+        // 3D Symbol Sprite
+        let canvas = document.createElement('canvas');
+        let ctx = canvas.getContext('2d');
+        canvas.width = 64; canvas.height = 64;
+        ctx.fillStyle = 'white'; ctx.font = 'bold 40px Arial'; ctx.textAlign = 'center';
+        ctx.fillText(type, 32, 45);
+        let sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: new THREE.CanvasTexture(canvas) }));
+        sprite.position.set(pos.x, pos.y + size + 0.4, pos.z);
+        sprite.scale.set(0.8, 0.8, 0.8);
+        group.add(sprite);
+
+        return mesh;
+    }
+
+    function onAtomClick(event) {
+        if (isReacting) return;
+        mouse.x = (event.clientX / window.innerWidth) * 2 - 1;
+        mouse.y = -(event.clientY / window.innerHeight) * 2 + 1;
+        raycaster.setFromCamera(mouse, camera);
+        const hit = raycaster.intersectObjects(group.children);
+
+        if (hit.length > 0 && hit[0].object.userData.type) {
+            const type = hit[0].object.userData.type;
+            const data = ATOM_DATABASE[type];
+            
+            document.getElementById('insp-name').innerText = data.name;
+            document.getElementById('inspector-hud').style.display = 'block';
+
+            document.getElementById('element-details').innerHTML = `
+                <strong>${data.name} (${type})</strong><br>
+                Atomic Number: ${data.z}<br>
+                Atomic Mass: ${data.mass}<br>
+                Config: ${data.config}<br>
+                EN (Pauling): ${data.en}<br><br>
+                <em>${data.desc}</em>
+            `;
+            hit[0].object.scale.set(1.4, 1.4, 1.4);
+            setTimeout(() => hit[0].object.scale.set(1, 1, 1), 250);
+        }
+    }
+
+    function updateView() {
+        if(isReacting) return;
+        let d = MOL_DATA[document.getElementById('molSelect').value];
+        document.getElementById('mGeo').innerText = d.geo;
+        document.getElementById('mAngle').innerText = d.angle;
+        document.getElementById('mPolar').innerText = d.polar;
+        document.getElementById('mDipole').innerText = d.dipole;
+        
+        while(group.children.length > 0) group.remove(group.children[0]);
+        d.atoms.forEach(a => createAtom(a[0], new THREE.Vector3(...a.slice(1))));
+        d.bonds.forEach(b => {
+            let p1 = new THREE.Vector3(...d.atoms[b[0]].slice(1)), p2 = new THREE.Vector3(...d.atoms[b[1]].slice(1));
+            let mesh = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, p1.distanceTo(p2), 12), new THREE.MeshPhongMaterial({color:0x475569, transparent:true, opacity:0.6}));
+            mesh.position.copy(p1.clone().add(p2).multiplyScalar(0.5));
+            mesh.lookAt(p2); mesh.rotateX(Math.PI/2);
+            group.add(mesh);
+        });
+    }
+
+    async function startReaction() {
+        if(isReacting) return;
+        isReacting = true;
+        document.getElementById('inspector-hud').style.display = 'none';
+        while(group.children.length > 0) group.remove(group.children[0]);
+        let d = MOL_DATA[document.getElementById('molSelect').value];
+        let rAtoms = [];
+        d.atoms.forEach(a => {
+            let atom = createAtom(a[0], new THREE.Vector3((Math.random()-0.5)*20, (Math.random()-0.5)*20, (Math.random()-0.5)*20));
+            rAtoms.push({ mesh: atom, target: new THREE.Vector3(...a.slice(1)) });
+        });
+        for(let i=0; i<60; i++) {
+            rAtoms.forEach(ra => ra.mesh.position.lerp(ra.target, 0.1));
+            await new Promise(r => requestAnimationFrame(r));
+        }
+        document.getElementById('flash').style.opacity = '1';
+        setTimeout(() => document.getElementById('flash').style.opacity = '0', 100);
+        isReacting = false;
+        updateView();
+    }
+
+    function animate() {
+        requestAnimationFrame(animate);
+        if(!isReacting) group.rotation.y += 0.003;
+        controls.update();
+        renderer.render(scene, camera);
+    }
+    window.onload = init;
+    window.onresize = () => { camera.aspect = window.innerWidth/window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); };
+</script>
+</body>
+</html>
